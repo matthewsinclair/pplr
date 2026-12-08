@@ -1,22 +1,50 @@
 name: Tests
 
-# The cargo gates and the bats suite against the Rust pplr, on macOS and Linux,
-# through devbin's own gates (ST0001 AT-02.1, ST0002 E6 and AT-02.1). A release
-# candidate (candidate/<tag>, pushed by devbin's release core) runs it too.
+# The cargo gates and the bats suite against the Rust pplr, on Linux and, when
+# asked, on macOS, through devbin's own gates (ST0001 AT-02.1, ST0002 E6 and
+# AT-02.1). A cut's candidate runs it too, by a dispatch on candidate/<tag>.
 #
 # AT-00.3 (ST0001 AC-00.3): the last step, the bats suite against the Rust
-# pplr, passes on both runners. On Linux only a test that needs a macOS service
-# skips, naming why. macos-15 has no fileicon, so the icon tests run under
+# pplr, passes on both runners. The macOS runner runs only on a dispatch with
+# macos true. On Linux only a test that needs a macOS service skips, naming
+# why. macos-15 has no fileicon, so the icon tests run under
 # bin/devbin test shell on a Mac that has it.
 
 on:
+  # A RELEASE TAG AND ON DEMAND ONLY (devbin#I811bd27). No branch push and no
+  # pull request starts a run. The tag filter is the release tag, v{version},
+  # with {version} as *. A cut starts its candidate's run itself, by
+  # workflow_dispatch on candidate/<tag>, through the code of `bin/devbin ci`,
+  # and reads that run before anything is tagged.
   push:
-    branches: [main, "candidate/**"]
-  pull_request:
-    branches: [main]
+    tags: ['v*']
+  # ON DEMAND: `bin/devbin ci --ref <ref>`, with --macos for the macOS leg.
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Run the macOS leg (devbin#Ie737547 keeps it off a cut's candidate)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+# SUPERSEDED RUNS ARE CANCELLED (devbin#0108).
+#
+# THE EVENT IS PART OF THE KEY, which is not decoration: a tag's push and a
+# workflow_dispatch on that tag share a ref, so a group keyed on the ref alone
+# would let a dispatch cancel the tag's run, or the tag's push cancel an
+# on-demand macOS run after its ten-times minutes had already been spent. A
+# newer dispatch on one ref cancels the run an older one started, so a second
+# `bin/devbin ci` on a branch replaces the first. A candidate carries its own
+# ref, so a release's run is never cancelled by a dispatch on main.
+#
+# WHAT THIS ADDS is narrower than it reads: GitHub already replaces a PENDING
+# run in the same group. `cancel-in-progress` adds the one that is RUNNING,
+# which is where the minutes actually are.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -25,8 +53,11 @@ jobs:
     strategy:
       # One runner's failure must not hide the other's result
       fail-fast: false
+      # MACOS ONLY WHEN ASKED (devbin#I811bd27): macos-15 runs on a dispatch
+      # with macos true, and every other run is Ubuntu alone. The matrix reads
+      # the input, because a job-level `if:` would skip the Ubuntu entry too.
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.macos == true) && '["ubuntu-latest","macos-15"]' || '["ubuntu-latest"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
